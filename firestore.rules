@@ -1,0 +1,221 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny everything not explicitly matched
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVE HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(handle) {
+      return handle is string && handle.size() >= 3 && handle.size() <= 30 && handle.matches('^[a-z0-9_.]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 60 &&
+             isValidUsername(data.username) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 300)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 500)) &&
+             (!('country' in data) || (data.country is string && data.country.size() <= 60)) &&
+             data.language in ['en', 'bn'] &&
+             data.accountPrivacy in ['public', 'private'] &&
+             data.verificationStatus in ['none', 'pending', 'verified', 'rejected'] &&
+             data.followersCount is int && data.followersCount >= 0 &&
+             data.followingCount is int && data.followingCount >= 0 &&
+             data.postsCount is int && data.postsCount >= 0 &&
+             data.onboardingCompleted is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('gender' in data) || (data.gender in ['male', 'female', 'other', 'prefer_not_to_say'])) &&
+             (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 20)) &&
+             data.emailVerified is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUsernameDoc(data, username) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.username == username &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFollow(data) {
+      return data.followerId is string && isValidId(data.followerId) &&
+             data.followingId is string && isValidId(data.followingId) &&
+             data.followerId != data.followingId &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    // 1. Public User Profiles (PII isolated to /users/{userId}/private/info)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        isOwner(userId) || existing().accountPrivacy == 'public'
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || resource.data.accountPrivacy == 'public'
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'username', 'language', 'accountPrivacy',
+                         'verificationStatus', 'followersCount', 'followingCount',
+                         'postsCount', 'onboardingCompleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'username', 'bio', 'photoUrl', 'coverUrl',
+                         'country', 'language', 'accountPrivacy', 'verificationStatus',
+                         'followersCount', 'followingCount', 'postsCount',
+                         'onboardingCompleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().verificationStatus == 'none' &&
+                       incoming().followersCount == 0 &&
+                       incoming().followingCount == 0 &&
+                       incoming().postsCount == 0 &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().verificationStatus == existing().verificationStatus &&
+                       incoming().postsCount == existing().postsCount && (
+                         // Action 1: Profile owner edits profile fields
+                         (isOwner(userId) &&
+                          incoming().followersCount == existing().followersCount &&
+                          incoming().followingCount == existing().followingCount &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'fullName', 'username', 'bio', 'photoUrl', 'coverUrl',
+                            'country', 'language', 'accountPrivacy', 'onboardingCompleted', 'updatedAt'
+                          ])) ||
+                         // Action 2: Profile owner increments/decrements own followingCount by 1
+                         (isOwner(userId) &&
+                          incoming().followersCount == existing().followersCount &&
+                          (incoming().followingCount == existing().followingCount + 1 ||
+                           incoming().followingCount == existing().followingCount - 1) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'updatedAt'])) ||
+                         // Action 3: Authenticated follower atomically increments/decrements target's followersCount
+                         (!isOwner(userId) &&
+                          incoming().followingCount == existing().followingCount &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt']) && (
+                            (incoming().followersCount == existing().followersCount + 1 &&
+                             !exists(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + userId)) &&
+                             existsAfter(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + userId))) ||
+                            (incoming().followersCount == existing().followersCount - 1 &&
+                             exists(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + userId)) &&
+                             !existsAfter(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + userId)))
+                          ))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+
+      // 2. Owner-Only Private PII Subcollection (/users/{userId}/private/info)
+      match /private/{docId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         docId == 'info' &&
+                         isOwner(userId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'emailVerified', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'email', 'gender', 'dateOfBirth', 'emailVerified', 'createdAt', 'updatedAt']) &&
+                         isValidUserPrivateInfo(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         docId == 'info' &&
+                         isOwner(userId) &&
+                         isValidUserPrivateInfo(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['email', 'gender', 'dateOfBirth', 'emailVerified', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(userId) && docId == 'info' && isOwner(userId);
+      }
+    }
+
+    // 3. Unique Username Reservations
+    match /usernames/{username} {
+      allow get: if isSignedIn() && isValidUsername(username);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidUsername(username) &&
+                       incoming().keys().hasAll(['userId', 'username', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'createdAt']) &&
+                       incoming().userId == request.auth.uid &&
+                       isValidUsernameDoc(incoming(), username);
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidUsername(username) &&
+                       existing().userId == request.auth.uid;
+    }
+
+    // 4. Follow Relationships
+    match /follows/{followId} {
+      allow get: if isSignedIn() && isValidId(followId);
+
+      allow list: if isSignedIn() && (
+        resource.data.followerId == request.auth.uid ||
+        resource.data.followingId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(followId) &&
+                       incoming().keys().hasAll(['followerId', 'followingId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['followerId', 'followingId', 'createdAt']) &&
+                       isValidFollow(incoming()) &&
+                       incoming().followerId == request.auth.uid &&
+                       followId == request.auth.uid + '_' + incoming().followingId &&
+                       exists(/databases/$(database)/documents/users/$(incoming().followingId));
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidId(followId) &&
+                       existing().followerId == request.auth.uid;
+    }
+  }
+}

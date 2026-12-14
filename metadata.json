@@ -1,0 +1,6 @@
+{
+  "name": "SocialConnect",
+  "description": "Social networking platform with rich user profiles, authentication, bilingual English/Bengali UI, and Firestore cloud backend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

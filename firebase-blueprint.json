@@ -1,0 +1,206 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public SocialConnect user profile without PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Display full name (2-60 chars)."
+        },
+        "username": {
+          "type": "string",
+          "description": "Unique lowercase username handle (3-30 chars)."
+        },
+        "bio": {
+          "type": "string",
+          "description": "Optional user bio (0-300 chars)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile avatar URL (0-500 chars)."
+        },
+        "coverUrl": {
+          "type": "string",
+          "description": "Optional cover image URL (0-500 chars)."
+        },
+        "country": {
+          "type": "string",
+          "description": "Optional country name (0-60 chars)."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["en", "bn"],
+          "description": "Preferred app language code."
+        },
+        "accountPrivacy": {
+          "type": "string",
+          "enum": ["public", "private"],
+          "description": "Profile visibility setting."
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["none", "pending", "verified", "rejected"],
+          "description": "Account verification badge status (server/admin managed)."
+        },
+        "followersCount": {
+          "type": "integer",
+          "description": "Count of followers."
+        },
+        "followingCount": {
+          "type": "integer",
+          "description": "Count of accounts this user follows."
+        },
+        "postsCount": {
+          "type": "integer",
+          "description": "Count of posts authored by this user."
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether initial profile onboarding is complete."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "username",
+        "language",
+        "accountPrivacy",
+        "verificationStatus",
+        "followersCount",
+        "followingCount",
+        "postsCount",
+        "onboardingCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Owner-only PII and private account details.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional email address from auth provider."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female", "other", "prefer_not_to_say"],
+          "description": "Optional gender selection."
+        },
+        "dateOfBirth": {
+          "type": "string",
+          "description": "Optional date of birth string (YYYY-MM-DD)."
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Whether the user's email is verified."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "emailVerified",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Unique username reservation mapping handle to userId.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID."
+        },
+        "username": {
+          "type": "string",
+          "description": "Reserved lowercase username."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "username",
+        "createdAt"
+      ]
+    },
+    "Follow": {
+      "title": "Follow",
+      "description": "Directed follow relationship between two users.",
+      "type": "object",
+      "properties": {
+        "followerId": {
+          "type": "string",
+          "description": "UID of the user following."
+        },
+        "followingId": {
+          "type": "string",
+          "description": "UID of the user being followed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "followerId",
+        "followingId",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public user profiles for SocialConnect."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only PII document (/users/{userId}/private/info)."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique username reservation registry."
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/Follow" },
+      "description": "Follow relationships keyed as {followerId}_{followingId}."
+    }
+  }
+}
